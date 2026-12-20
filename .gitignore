@@ -1,0 +1,10 @@
+/target
+/uploads
+.env
+*.log
+.DS_Store
+Cargo.lock
+.idea
+.vscode
+*.swp
+*.swo
