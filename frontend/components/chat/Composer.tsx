@@ -3,7 +3,7 @@
 import { FormEvent, useRef, useState } from "react";
 import { sendTyping, sendWsMessage } from "@/lib/ws";
 
-export function Composer({ chatId }: { chatId: string }) {
+export function Composer({ chatId, placeholder }: { chatId: string; placeholder: string }) {
   const [text, setText] = useState("");
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isTyping = useRef(false);
@@ -31,10 +31,7 @@ export function Composer({ chatId }: { chatId: string }) {
   }
 
   return (
-    <form
-      onSubmit={onSubmit}
-      className="flex items-end gap-2 border-t border-surface-200 px-4 py-3"
-    >
+    <form onSubmit={onSubmit} className="mx-4 flex items-end rounded-lg bg-dc-input">
       <textarea
         rows={1}
         value={text}
@@ -45,13 +42,14 @@ export function Composer({ chatId }: { chatId: string }) {
             onSubmit(e);
           }
         }}
-        placeholder="Message…"
-        className="max-h-32 min-h-[40px] flex-1 resize-none rounded-xl border border-surface-200 bg-surface px-3 py-2.5 text-sm focus:border-accent"
+        placeholder={placeholder}
+        aria-label={placeholder}
+        className="max-h-48 min-h-[44px] flex-1 resize-none bg-transparent px-4 py-2.5 text-dc-text placeholder:text-dc-muted"
       />
       <button
         type="submit"
         disabled={!text.trim()}
-        className="rounded-xl bg-accent px-4 py-2.5 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-40"
+        className="px-4 py-3 text-sm font-semibold text-accent hover:text-white disabled:opacity-0"
       >
         Send
       </button>

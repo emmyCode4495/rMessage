@@ -134,7 +134,7 @@ export default function ChatPage() {
                   required
                 />
                 <p className="text-xs text-gray-500">
-                  Paste the other user&apos;s UUID for now.
+                  Ask them for their User ID. They can copy it by clicking their name at the bottom left.
                 </p>
                 {error && <p className="text-sm text-red-400">{error}</p>}
                 <div className="flex justify-end gap-2">
