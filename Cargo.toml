@@ -23,7 +23,7 @@ futures-util = "0.3"
 sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "uuid", "chrono", "json", "migrate"] }
 
 # Redis
-redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
+redis = { version = "0.27", features = ["tokio-comp", "connection-manager", "aio"] }
 
 # Serialization
 serde = { version = "1", features = ["derive"] }

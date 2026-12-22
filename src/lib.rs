@@ -23,7 +23,7 @@ use crate::{
 #[derive(Clone)]
 pub struct AppState {
     pub db: PgPool,
-    pub redis: redis::aio::ConnectionManager,
+    pub redis: ::redis::aio::ConnectionManager,
     pub jwt: Arc<JwtService>,
     pub ws_manager: Arc<ConnectionManager>,
     pub config: Arc<Config>,

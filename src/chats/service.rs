@@ -50,11 +50,7 @@ pub async fn create_group(
     Ok(chat)
 }
 
-pub async fn create_or_get_dm(
-    pool: &PgPool,
-    user_a: Uuid,
-    user_b: Uuid,
-) -> AppResult<Chat> {
+pub async fn create_or_get_dm(pool: &PgPool, user_a: Uuid, user_b: Uuid) -> AppResult<Chat> {
     // Look for existing DM between the two users
     let existing: Option<Chat> = sqlx::query_as(
         r#"
@@ -113,7 +109,6 @@ pub async fn list_user_chats(pool: &PgPool, user_id: Uuid) -> AppResult<Vec<Chat
 }
 
 pub async fn get_chat(pool: &PgPool, chat_id: Uuid, user_id: Uuid) -> AppResult<Chat> {
-    // Ensure user is a member
     let chat = sqlx::query_as::<_, Chat>(
         r#"
         SELECT c.* FROM chats c
@@ -140,4 +135,283 @@ pub async fn is_member(pool: &PgPool, chat_id: Uuid, user_id: Uuid) -> AppResult
     .await?;
 
     Ok(row.is_some())
+}
+
+pub async fn get_member_role(
+    pool: &PgPool,
+    chat_id: Uuid,
+    user_id: Uuid,
+) -> AppResult<Option<Role>> {
+    let row: Option<(String,)> = sqlx::query_as(
+        "SELECT role FROM chat_members WHERE chat_id = $1 AND user_id = $2",
+    )
+    .bind(chat_id)
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(row.and_then(|(r,)| Role::from_str(&r)))
+}
+
+pub async fn require_member(pool: &PgPool, chat_id: Uuid, user_id: Uuid) -> AppResult<Role> {
+    get_member_role(pool, chat_id, user_id)
+        .await?
+        .ok_or(AppError::Forbidden("Not a member of this chat".into()))
+}
+
+pub async fn list_members(
+    pool: &PgPool,
+    chat_id: Uuid,
+    requester_id: Uuid,
+) -> AppResult<Vec<ChatMemberPublic>> {
+    // Must be a member to list
+    require_member(pool, chat_id, requester_id).await?;
+
+    let rows = sqlx::query_as::<_, (Uuid, String, Option<String>, Option<String>, Option<String>, Option<String>)>(
+        r#"
+        SELECT m.user_id, m.role, m.nickname, u.username, u.display_name, u.avatar_url
+        FROM chat_members m
+        JOIN users u ON u.id = m.user_id
+        WHERE m.chat_id = $1
+        ORDER BY
+            CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END,
+            m.joined_at ASC
+        "#,
+    )
+    .bind(chat_id)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|(user_id, role, nickname, username, display_name, avatar_url)| {
+            ChatMemberPublic {
+                user_id,
+                role,
+                nickname,
+                username,
+                display_name,
+                avatar_url,
+            }
+        })
+        .collect())
+}
+
+pub async fn get_chat_with_members(
+    pool: &PgPool,
+    chat_id: Uuid,
+    user_id: Uuid,
+) -> AppResult<ChatWithMembers> {
+    let chat = get_chat(pool, chat_id, user_id).await?;
+    let members = list_members(pool, chat_id, user_id).await?;
+    Ok(ChatWithMembers { chat, members })
+}
+
+pub async fn update_group(
+    pool: &PgPool,
+    chat_id: Uuid,
+    actor_id: Uuid,
+    req: UpdateGroupRequest,
+) -> AppResult<Chat> {
+    let role = require_member(pool, chat_id, actor_id).await?;
+    if !role.can_update_group() {
+        return Err(AppError::Forbidden(
+            "Only owners and admins can update the group".into(),
+        ));
+    }
+
+    // Ensure it's a group
+    let chat = get_chat(pool, chat_id, actor_id).await?;
+    if chat.r#type != "group" {
+        return Err(AppError::BadRequest("Cannot update a DM this way".into()));
+    }
+
+    let chat = sqlx::query_as::<_, Chat>(
+        r#"
+        UPDATE chats SET
+            name = COALESCE($1, name),
+            description = COALESCE($2, description),
+            avatar_url = COALESCE($3, avatar_url),
+            updated_at = NOW()
+        WHERE id = $4
+        RETURNING *
+        "#,
+    )
+    .bind(&req.name)
+    .bind(&req.description)
+    .bind(&req.avatar_url)
+    .bind(chat_id)
+    .fetch_one(pool)
+    .await?;
+
+    Ok(chat)
+}
+
+pub async fn add_members(
+    pool: &PgPool,
+    chat_id: Uuid,
+    actor_id: Uuid,
+    user_ids: &[Uuid],
+) -> AppResult<Vec<Uuid>> {
+    let role = require_member(pool, chat_id, actor_id).await?;
+    if !role.can_manage(Role::Member) {
+        return Err(AppError::Forbidden(
+            "Only owners and admins can add members".into(),
+        ));
+    }
+
+    let chat = get_chat(pool, chat_id, actor_id).await?;
+    if chat.r#type != "group" {
+        return Err(AppError::BadRequest("Cannot add members to a DM".into()));
+    }
+
+    let mut added = Vec::new();
+    for uid in user_ids {
+        if *uid == actor_id {
+            continue;
+        }
+        let res = sqlx::query(
+            "INSERT INTO chat_members (chat_id, user_id, role) VALUES ($1, $2, 'member') ON CONFLICT DO NOTHING",
+        )
+        .bind(chat_id)
+        .bind(uid)
+        .execute(pool)
+        .await?;
+        if res.rows_affected() > 0 {
+            added.push(*uid);
+        }
+    }
+
+    Ok(added)
+}
+
+pub async fn remove_member(
+    pool: &PgPool,
+    chat_id: Uuid,
+    actor_id: Uuid,
+    target_id: Uuid,
+) -> AppResult<()> {
+    let actor_role = require_member(pool, chat_id, actor_id).await?;
+    let target_role = require_member(pool, chat_id, target_id).await?;
+
+    // Leaving yourself is always allowed (except sole owner – transfer first)
+    if actor_id == target_id {
+        if target_role == Role::Owner {
+            // Check if there are other owners
+            let owners: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM chat_members WHERE chat_id = $1 AND role = 'owner'",
+            )
+            .bind(chat_id)
+            .fetch_one(pool)
+            .await?;
+            if owners <= 1 {
+                return Err(AppError::BadRequest(
+                    "Transfer ownership before leaving as the sole owner".into(),
+                ));
+            }
+        }
+    } else {
+        // Kicking someone else
+        if !actor_role.can_manage(target_role) {
+            return Err(AppError::Forbidden(
+                "Insufficient permissions to remove this member".into(),
+            ));
+        }
+        if target_role == Role::Owner {
+            return Err(AppError::Forbidden("Cannot remove the owner".into()));
+        }
+    }
+
+    sqlx::query("DELETE FROM chat_members WHERE chat_id = $1 AND user_id = $2")
+        .bind(chat_id)
+        .bind(target_id)
+        .execute(pool)
+        .await?;
+
+    Ok(())
+}
+
+pub async fn change_role(
+    pool: &PgPool,
+    chat_id: Uuid,
+    actor_id: Uuid,
+    target_id: Uuid,
+    new_role_str: &str,
+) -> AppResult<()> {
+    let new_role = Role::from_str(new_role_str)
+        .filter(|r| *r != Role::Owner)
+        .ok_or(AppError::BadRequest(
+            "Role must be 'admin' or 'member'".into(),
+        ))?;
+
+    let actor_role = require_member(pool, chat_id, actor_id).await?;
+    let target_role = require_member(pool, chat_id, target_id).await?;
+
+    if !actor_role.can_change_roles() {
+        return Err(AppError::Forbidden(
+            "Only owners and admins can change roles".into(),
+        ));
+    }
+
+    // Admins can only demote/promote members, not other admins or owners
+    if actor_role == Role::Admin && target_role >= Role::Admin {
+        return Err(AppError::Forbidden(
+            "Admins cannot change roles of other admins or owners".into(),
+        ));
+    }
+
+    if target_role == Role::Owner {
+        return Err(AppError::Forbidden(
+            "Cannot change the owner's role; transfer ownership instead".into(),
+        ));
+    }
+
+    if actor_id == target_id {
+        return Err(AppError::BadRequest("Cannot change your own role".into()));
+    }
+
+    sqlx::query("UPDATE chat_members SET role = $1 WHERE chat_id = $2 AND user_id = $3")
+        .bind(new_role.as_str())
+        .bind(chat_id)
+        .bind(target_id)
+        .execute(pool)
+        .await?;
+
+    Ok(())
+}
+
+/// Transfer ownership to another member. Caller must be the current owner.
+pub async fn transfer_ownership(
+    pool: &PgPool,
+    chat_id: Uuid,
+    actor_id: Uuid,
+    new_owner_id: Uuid,
+) -> AppResult<()> {
+    let actor_role = require_member(pool, chat_id, actor_id).await?;
+    if actor_role != Role::Owner {
+        return Err(AppError::Forbidden("Only the owner can transfer ownership".into()));
+    }
+
+    let _ = require_member(pool, chat_id, new_owner_id).await?;
+
+    if actor_id == new_owner_id {
+        return Err(AppError::BadRequest("Already the owner".into()));
+    }
+
+    let mut tx = pool.begin().await?;
+
+    sqlx::query("UPDATE chat_members SET role = 'owner' WHERE chat_id = $1 AND user_id = $2")
+        .bind(chat_id)
+        .bind(new_owner_id)
+        .execute(&mut *tx)
+        .await?;
+
+    sqlx::query("UPDATE chat_members SET role = 'admin' WHERE chat_id = $1 AND user_id = $2")
+        .bind(chat_id)
+        .bind(actor_id)
+        .execute(&mut *tx)
+        .await?;
+
+    tx.commit().await?;
+    Ok(())
 }

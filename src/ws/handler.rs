@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::time::Duration;
 
 use axum::{
     extract::{
@@ -9,16 +9,13 @@ use axum::{
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
-use tokio::sync::broadcast;
 use uuid::Uuid;
 
-use super::{
-    manager::ConnectionManager,
-    protocol::{ClientMessage, ServerMessage},
-};
+use super::protocol::{ClientMessage, ServerMessage};
 use crate::{
-    auth::JwtService,
-    error::AppError,
+    chats::service as chat_service,
+    messages::{models::SendMessageRequest, service as msg_service},
+    redis as redis_mod,
     AppState,
 };
 
@@ -39,9 +36,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, token: Option<String>
     let (mut sender, mut receiver) = socket.split();
 
     // Authenticate
-    let claims = match token.as_deref().and_then(|t| {
-        state.jwt.verify_access_token(t).ok()
-    }) {
+    let claims = match token.as_deref().and_then(|t| state.jwt.verify_access_token(t).ok()) {
         Some(c) => c,
         None => {
             let _ = sender
@@ -61,8 +56,29 @@ async fn handle_socket(socket: WebSocket, state: AppState, token: Option<String>
     let user_id = claims.sub;
     let conn_id = Uuid::new_v4();
 
-    // Register connection
+    // Register local connection
     let mut rx = state.ws_manager.register(user_id, conn_id);
+
+    // Mark online in Redis + broadcast presence
+    {
+        let mut redis = state.redis.clone();
+        if let Err(e) = redis_mod::set_presence(&mut redis, user_id, "online").await {
+            tracing::warn!("Failed to set presence: {:?}", e);
+        }
+        let event = ServerMessage::Presence {
+            user_id,
+            status: "online".into(),
+            last_seen_at: Some(chrono::Utc::now().to_rfc3339()),
+        };
+        let _ = redis_mod::publish_presence(&mut redis, &event).await;
+        // Also update DB
+        let _ = sqlx::query(
+            "UPDATE users SET status = 'online', last_seen_at = NOW() WHERE id = $1",
+        )
+        .bind(user_id)
+        .execute(&state.db)
+        .await;
+    }
 
     // Send ready
     let _ = sender
@@ -72,6 +88,8 @@ async fn handle_socket(socket: WebSocket, state: AppState, token: Option<String>
                 .into(),
         ))
         .await;
+
+    tracing::info!("WebSocket connected: user={} conn={}", user_id, conn_id);
 
     // Task: forward broadcast messages to this socket
     let mut send_task = tokio::spawn(async move {
@@ -87,35 +105,80 @@ async fn handle_socket(socket: WebSocket, state: AppState, token: Option<String>
     });
 
     // Task: handle incoming messages from client
-    let state_clone = state.clone();
+    let state_recv = state.clone();
     let mut recv_task = tokio::spawn(async move {
         while let Some(Ok(msg)) = receiver.next().await {
             match msg {
                 Message::Text(text) => {
                     if let Ok(client_msg) = serde_json::from_str::<ClientMessage>(&text) {
-                        handle_client_message(
-                            &state_clone,
-                            user_id,
-                            conn_id,
-                            client_msg,
-                        )
-                        .await;
+                        handle_client_message(&state_recv, user_id, conn_id, client_msg).await;
                     }
                 }
                 Message::Close(_) => break,
+                Message::Ping(data) => {
+                    // Axum/tungstenite will usually handle pings; ignore here
+                    let _ = data;
+                }
                 _ => {}
             }
         }
     });
 
-    // Wait until either task finishes
+    // Task: presence heartbeat – refresh Redis TTL periodically
+    let state_hb = state.clone();
+    let mut heartbeat_task = tokio::spawn(async move {
+        let interval = Duration::from_secs(redis_mod::heartbeat_interval_secs());
+        let mut ticker = tokio::time::interval(interval);
+        // Skip the immediate first tick
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            let mut redis = state_hb.redis.clone();
+            if let Err(e) = redis_mod::set_presence(&mut redis, user_id, "online").await {
+                tracing::debug!("Presence heartbeat failed: {:?}", e);
+            }
+        }
+    });
+
+    // Wait until either send or recv finishes
     tokio::select! {
-        _ = &mut send_task => recv_task.abort(),
-        _ = &mut recv_task => send_task.abort(),
+        _ = &mut send_task => {
+            recv_task.abort();
+            heartbeat_task.abort();
+        }
+        _ = &mut recv_task => {
+            send_task.abort();
+            heartbeat_task.abort();
+        }
+        _ = &mut heartbeat_task => {
+            // shouldn't happen
+            send_task.abort();
+            recv_task.abort();
+        }
     }
 
     // Cleanup
     state.ws_manager.unregister(user_id, conn_id);
+
+    // Only mark offline if this was the last local connection for the user
+    if !state.ws_manager.is_online_locally(user_id) {
+        let mut redis = state.redis.clone();
+        let _ = redis_mod::clear_presence(&mut redis, user_id).await;
+        let _ = sqlx::query(
+            "UPDATE users SET status = 'offline', last_seen_at = NOW() WHERE id = $1",
+        )
+        .bind(user_id)
+        .execute(&state.db)
+        .await;
+
+        let event = ServerMessage::Presence {
+            user_id,
+            status: "offline".into(),
+            last_seen_at: Some(chrono::Utc::now().to_rfc3339()),
+        };
+        let _ = redis_mod::publish_presence(&mut redis, &event).await;
+    }
+
     tracing::info!("WebSocket disconnected: user={} conn={}", user_id, conn_id);
 }
 
@@ -127,9 +190,24 @@ async fn handle_client_message(
 ) {
     match msg {
         ClientMessage::Join { chat_id } => {
-            // TODO: verify membership
-            state.ws_manager.subscribe_to_chat(chat_id, user_id);
-            tracing::debug!("User {} joined chat {}", user_id, chat_id);
+            match chat_service::is_member(&state.db, chat_id, user_id).await {
+                Ok(true) => {
+                    state.ws_manager.subscribe_to_chat(chat_id, user_id);
+                    tracing::debug!("User {} joined chat {}", user_id, chat_id);
+                }
+                Ok(false) => {
+                    state.ws_manager.send_to_user_local(
+                        user_id,
+                        ServerMessage::Error {
+                            code: "forbidden".into(),
+                            message: "Not a member of this chat".into(),
+                        },
+                    );
+                }
+                Err(e) => {
+                    tracing::warn!("Join membership check failed: {:?}", e);
+                }
+            }
         }
         ClientMessage::Leave { chat_id } => {
             state.ws_manager.unsubscribe_from_chat(chat_id, user_id);
@@ -139,9 +217,6 @@ async fn handle_client_message(
             content,
             reply_to_id,
         } => {
-            // Persist + broadcast
-            use crate::messages::{models::SendMessageRequest, service as msg_service};
-
             match msg_service::send_message(
                 &state.db,
                 chat_id,
@@ -161,14 +236,27 @@ async fn handle_client_message(
                         content: saved.content,
                         reply_to_id: saved.reply_to_id,
                         created_at: saved.created_at.to_rfc3339(),
-                        sender_username: None, // can enrich later
+                        sender_username: None,
                     };
-                    state
-                        .ws_manager
-                        .broadcast_to_chat(chat_id, event, None);
+                    // Fan-out via Redis (all instances, including this one)
+                    let mut redis = state.redis.clone();
+                    if let Err(e) = redis_mod::publish_to_chat(&mut redis, chat_id, &event).await {
+                        tracing::warn!("Redis publish chat failed: {:?}", e);
+                        // Fallback local if Redis is down
+                        state
+                            .ws_manager
+                            .broadcast_to_chat_local(chat_id, event, None);
+                    }
                 }
                 Err(e) => {
                     tracing::warn!("Failed to send message via WS: {:?}", e);
+                    state.ws_manager.send_to_user_local(
+                        user_id,
+                        ServerMessage::Error {
+                            code: "send_failed".into(),
+                            message: e.to_string(),
+                        },
+                    );
                 }
             }
         }
@@ -178,15 +266,17 @@ async fn handle_client_message(
                 user_id,
                 is_typing,
             };
-            state
-                .ws_manager
-                .broadcast_to_chat(chat_id, event, Some(user_id));
+            let mut redis = state.redis.clone();
+            if redis_mod::publish_to_chat(&mut redis, chat_id, &event).await.is_err() {
+                state
+                    .ws_manager
+                    .broadcast_to_chat_local(chat_id, event, Some(user_id));
+            }
         }
         ClientMessage::Read {
             chat_id,
             message_id,
         } => {
-            use crate::messages::service as msg_service;
             let _ = msg_service::mark_read(&state.db, chat_id, user_id, message_id).await;
 
             let event = ServerMessage::Receipt {
@@ -195,12 +285,22 @@ async fn handle_client_message(
                 user_id,
                 status: "read".into(),
             };
-            state
-                .ws_manager
-                .broadcast_to_chat(chat_id, event, Some(user_id));
+            let mut redis = state.redis.clone();
+            if redis_mod::publish_to_chat(&mut redis, chat_id, &event).await.is_err() {
+                state
+                    .ws_manager
+                    .broadcast_to_chat_local(chat_id, event, Some(user_id));
+            }
         }
         ClientMessage::Presence { status } => {
-            // Update DB + broadcast
+            let status = match status.as_str() {
+                "online" | "away" | "dnd" | "offline" => status,
+                _ => "online".into(),
+            };
+
+            let mut redis = state.redis.clone();
+            let _ = redis_mod::set_presence(&mut redis, user_id, &status).await;
+
             let _ = sqlx::query(
                 "UPDATE users SET status = $1, last_seen_at = NOW() WHERE id = $2",
             )
@@ -209,22 +309,23 @@ async fn handle_client_message(
             .execute(&state.db)
             .await;
 
-            // In a real system we would also publish to Redis presence channel
             let event = ServerMessage::Presence {
                 user_id,
                 status,
                 last_seen_at: Some(chrono::Utc::now().to_rfc3339()),
             };
-            // Broadcast to relevant users (friends / shared chats) – simplified
-            for uid in state.ws_manager.online_users() {
-                if uid != user_id {
-                    state.ws_manager.send_to_user(uid, event.clone());
+            if redis_mod::publish_presence(&mut redis, &event).await.is_err() {
+                for uid in state.ws_manager.online_users_local() {
+                    if uid != user_id {
+                        state.ws_manager.send_to_user_local(uid, event.clone());
+                    }
                 }
             }
         }
         ClientMessage::Ping => {
-            // Pong is handled by the forwarder if we send it
-            state.ws_manager.send_to_user(user_id, ServerMessage::Pong);
+            state
+                .ws_manager
+                .send_to_user_local(user_id, ServerMessage::Pong);
         }
         ClientMessage::Auth { .. } => {
             // Already authenticated via query param

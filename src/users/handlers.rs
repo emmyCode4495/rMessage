@@ -18,7 +18,7 @@ pub fn router() -> Router<AppState> {
         .route("/login", post(login))
         .route("/me", get(me))
         .route("/me", put(update_me))
-        .route("/:id", get(get_user))
+        .route("/{id}", get(get_user))
 }
 
 async fn register(

@@ -22,13 +22,13 @@ pub enum ClientMessage {
         message_id: Uuid,
     },
     Presence {
-        status: String, // online | away | dnd
+        status: String, // online | away | dnd | offline
     },
     Ping,
 }
 
 /// Messages the server sends to the client
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMessage {
     Ready {
@@ -58,6 +58,12 @@ pub enum ServerMessage {
         message_id: Uuid,
         user_id: Uuid,
         status: String, // delivered | read
+    },
+    MemberUpdate {
+        chat_id: Uuid,
+        user_id: Uuid,
+        action: String, // added | removed | role_changed
+        role: Option<String>,
     },
     Error {
         code: String,

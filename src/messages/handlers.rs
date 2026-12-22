@@ -15,8 +15,8 @@ use crate::{
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/:chat_id", get(list_messages).post(send_message))
-        .route("/:chat_id/read/:message_id", post(mark_read))
+        .route("/{chat_id}", get(list_messages).post(send_message))
+        .route("/{chat_id}/read/{message_id}", post(mark_read))
 }
 
 async fn list_messages(
@@ -45,8 +45,23 @@ async fn send_message(
 
     let msg = service::send_message(&state.db, chat_id, user.id, req).await?;
 
-    // TODO: Publish to Redis / WebSocket fan-out
-    // state.ws_manager.broadcast_to_chat(chat_id, ServerEvent::NewMessage(...)).await;
+    // Fan-out to all instances via Redis Pub/Sub
+    let event = crate::ws::protocol::ServerMessage::Message {
+        id: msg.id,
+        chat_id: msg.chat_id,
+        sender_id: msg.sender_id,
+        content: msg.content.clone(),
+        reply_to_id: msg.reply_to_id,
+        created_at: msg.created_at.to_rfc3339(),
+        sender_username: None,
+    };
+    let mut redis = state.redis.clone();
+    if let Err(e) = crate::redis::publish_to_chat(&mut redis, chat_id, &event).await {
+        tracing::warn!("Redis publish after REST send failed: {:?}", e);
+        state
+            .ws_manager
+            .broadcast_to_chat_local(chat_id, event, None);
+    }
 
     Ok(Json(msg))
 }

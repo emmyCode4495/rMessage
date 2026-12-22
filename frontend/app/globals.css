@@ -1,0 +1,27 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  @apply bg-surface text-gray-100 antialiased;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2c3140 transparent;
+}
+
+input,
+textarea,
+button {
+  outline: none;
+}

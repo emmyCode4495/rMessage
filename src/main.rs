@@ -49,8 +49,10 @@ async fn main() -> anyhow::Result<()> {
         config.jwt_refresh_expiry_secs,
     ));
 
-    // WebSocket manager
+    // WebSocket manager + Redis Pub/Sub bridge for multi-instance fan-out
     let ws_manager = Arc::new(ws::ConnectionManager::new());
+    ws_manager.start_redis_bridge(config.redis_url.clone());
+    tracing::info!("Redis Pub/Sub bridge started");
 
     // Ensure upload directory exists
     tokio::fs::create_dir_all(&config.upload_dir).await?;
@@ -85,7 +87,7 @@ async fn main() -> anyhow::Result<()> {
     let app = Router::new()
         .route("/health", get(|| async { "ok" }))
         .nest("/api/auth", users::router())
-        .nest("/api/users", users::router()) // same handlers for now
+        .nest("/api/users", users::router())
         .nest("/api/chats", chats::router())
         .nest("/api/messages", messages::router())
         .nest("/api/files", files::router())
