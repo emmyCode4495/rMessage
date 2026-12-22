@@ -49,52 +49,52 @@ export function ChatView() {
   }
 
   const isGroup = chat.type === "group";
-  const title = isGroup ? "general" : nameOf(members.find((m) => m.user_id !== user?.id));
+  const peer = isGroup ? undefined : members.find((m) => m.user_id !== user?.id);
+  const title = isGroup ? chat.name || "Group" : nameOf(peer);
+  const online = !!peer && presence[peer.user_id]?.status === "online";
   const typers = (typing[activeChatId] || [])
     .filter((id) => id !== user?.id)
     .map((id) => nameOf(members.find((m) => m.user_id === id)));
 
   return (
     <main className="flex h-full min-w-0 flex-1 flex-col bg-dc-chat">
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-dc-rail px-4 shadow-sm">
-        <button onClick={() => setActiveChat(null)} aria-label="Back" className="text-xl md:hidden">‹</button>
-        <span className="text-xl text-dc-muted">{isGroup ? "#" : "@"}</span>
-        <h2 className="truncate font-semibold">{title}</h2>
-        {chat.description && <p className="hidden truncate border-l border-dc-active pl-3 text-sm text-dc-muted sm:block">{chat.description}</p>}
-        {isGroup && (
-          <button onClick={() => setShowMembers((v) => !v)} aria-pressed={showMembers}
-            className="ml-auto hidden rounded px-2 py-1 text-sm text-dc-muted hover:text-white lg:block">
-            Members
-          </button>
-        )}
+      <header className="flex h-20 shrink-0 items-center gap-3 border-b border-dc-active px-5">
+        <button onClick={() => setActiveChat(null)} aria-label="Back" className="text-2xl md:hidden">‹</button>
+        <Avatar name={title} size={44} src={peer?.avatar_url} />
+        <div className="min-w-0">
+          <h2 className="truncate font-semibold">{title}</h2>
+          <p className={clsx("text-sm", online ? "text-green-600" : "text-dc-muted")}>{isGroup ? `${members.length} members` : online ? "Online" : "Offline"}</p>
+        </div>
+        <button onClick={() => setShowMembers((v) => !v)} aria-pressed={showMembers} className="ml-auto hidden rounded-full px-3 py-1.5 text-sm text-accent hover:bg-dc-hover lg:block">Details</button>
       </header>
 
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
           <MessageList key={activeChatId} chatId={activeChatId} title={title} isGroup={isGroup} members={members} />
-          <Composer key={"c" + activeChatId} chatId={activeChatId} placeholder={`Message ${isGroup ? "#" : "@"}${title}`} />
-          <div className="h-6 truncate px-4 text-xs font-medium">
-            {typers.length > 0 && `${typers.join(", ")} ${typers.length > 1 ? "are" : "is"} typing…`}
-          </div>
+          {typers.length > 0 && (
+            <div role="status" className="rise flex items-center gap-1 px-5 pb-2 text-xs text-dc-muted">
+              {[0, 1, 2].map((i) => <span key={i} className="dot h-1.5 w-1.5 rounded-full bg-accent" style={{ animationDelay: `${i * 0.15}s` }} />)}
+              <span className="ml-2">{typers.join(", ")} typing</span>
+            </div>
+          )}
+          <div className="pb-4"><Composer key={"c" + activeChatId} chatId={activeChatId} placeholder="Type something…" /></div>
         </div>
 
-        {isGroup && (
-          <aside className={clsx("hidden w-60 shrink-0 overflow-y-auto bg-dc-side px-2 pb-4", showMembers && "lg:block")}>
-            {(["owner", "admin", "member"] as const).map((role) => {
-              const list = members.filter((m) => m.role === role);
-              if (!list.length) return null;
-              return (
-                <section key={role}>
-                  <h3 className="px-2 pb-1 pt-6 text-xs font-semibold capitalize text-dc-muted">{role}s ({list.length})</h3>
-                  {list.map((m) => (
-                    <button key={m.user_id} onClick={() => setSelected(m)} className="flex w-full text-left items-center gap-3 rounded px-2 py-1.5 font-medium text-dc-muted hover:bg-dc-hover hover:text-dc-text">
-                      <Avatar name={nameOf(m)} status={m.user_id === user?.id ? "online" : presence[m.user_id]?.status} />
-                      <span className="truncate">{nameOf(m)}</span>
-                    </button>
-                  ))}
-                </section>
-              );
-            })}
+        {showMembers && (
+          <aside key={activeChatId} className="slide hidden w-72 shrink-0 overflow-y-auto border-l border-dc-active p-5 lg:block">
+            <div className="flex flex-col items-center gap-2 text-center">
+              <Avatar name={title} size={112} src={peer?.avatar_url} />
+              <h3 className="text-xl font-semibold">{title}</h3>
+              <p className="text-sm text-dc-muted">{isGroup ? chat.description : peer?.username}</p>
+            </div>
+            {isGroup && <h4 className="mb-2 mt-6 font-medium">Members</h4>}
+            {isGroup && members.map((m) => (
+              <button key={m.user_id} onClick={() => setSelected(m)} className="flex w-full items-center gap-3 rounded-lg p-2 text-left hover:bg-dc-hover">
+                <Avatar name={nameOf(m)} src={m.avatar_url} status={m.user_id === user?.id ? "online" : presence[m.user_id]?.status} />
+                <span className="min-w-0 flex-1 truncate">{nameOf(m)}</span>
+                <span className="text-xs capitalize text-dc-muted">{m.role}</span>
+              </button>
+            ))}
           </aside>
         )}
       </div>

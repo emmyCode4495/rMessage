@@ -32,6 +32,9 @@ export function Composer({ chatId, placeholder }: { chatId: string; placeholder:
 
   return (
     <form onSubmit={onSubmit} className="mx-4 flex items-end rounded-lg bg-dc-input">
+      {["😊", "👍", "❤️"].map((x) => (
+        <button key={x} type="button" aria-label={`Add ${x}`} onClick={() => onChange(text + x)} className="py-2.5 pl-2 transition-transform hover:scale-125">{x}</button>
+      ))}
       <textarea
         rows={1}
         value={text}
@@ -49,7 +52,7 @@ export function Composer({ chatId, placeholder }: { chatId: string; placeholder:
       <button
         type="submit"
         disabled={!text.trim()}
-        className="px-4 py-3 text-sm font-semibold text-accent hover:text-white disabled:opacity-0"
+        className="px-4 py-3 text-sm font-semibold text-accent hover:text-accent-hover disabled:opacity-0"
       >
         Send
       </button>

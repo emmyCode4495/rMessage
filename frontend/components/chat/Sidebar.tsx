@@ -4,123 +4,69 @@ import { useEffect, useState } from "react";
 import clsx from "clsx";
 import { api } from "@/lib/api";
 import { useStore } from "@/lib/store";
-import { Avatar, initials } from "./Avatar";
-import { ProfileModal } from "./ProfileModal";
+import { Avatar, } from "./Avatar";
+import { SettingsModal } from "./SettingsModal";
 
-function RailIcon({ label, active, onClick, children }: { label: string; active?: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <div className="group relative flex w-full justify-center">
-      <span className={clsx("absolute left-0 top-1/2 w-1 -translate-y-1/2 rounded-r bg-white transition-all", active ? "h-10" : "h-0 group-hover:h-5")} />
-      <button onClick={onClick} title={label} aria-label={label}
-        className={clsx("flex h-12 w-12 items-center justify-center font-medium transition-all hover:rounded-2xl hover:bg-accent hover:text-white",
-          active ? "rounded-2xl bg-accent text-white" : "rounded-3xl bg-dc-chat text-dc-text")}>
-        {children}
-      </button>
-    </div>
-  );
-}
+type Info = { peerId?: string; name: string; avatar?: string | null; last?: string | null };
 
 export function Sidebar({ onNewGroup, onNewDm }: { onNewGroup: () => void; onNewDm: () => void }) {
-  const { token, chats, activeChatId, setActiveChat, user, logout, presence } = useStore();
-  const [peers, setPeers] = useState<Record<string, { id: string; name: string }>>({});
-  const [showProfile, setShowProfile] = useState(false);
-  const { setChats, setMessages } = useStore();
-  const [refreshing, setRefreshing] = useState(false);
-  const [refreshFailed, setRefreshFailed] = useState(false);
-  const active = chats.find((c) => c.id === activeChatId);
-  const server = active?.type === "group" ? active : null;
+  const { token, chats, activeChatId, setActiveChat, user, logout, presence, messages } = useStore();
+  const [info, setInfo] = useState<Record<string, Info>>({});
+  const [query, setQuery] = useState("");
+  const [settings, setSettings] = useState(false);
 
   useEffect(() => {
     if (!token) return;
-    chats.filter((c) => c.type === "dm").forEach((c) =>
-      api.listMembers(token, c.id).then((list) => {
-        const other = list.find((m) => m.user_id !== user?.id);
-        if (other) setPeers((p) => ({ ...p, [c.id]: { id: other.user_id, name: other.display_name || other.username || "Unknown" } }));
-      }).catch(() => {})
-    );
+    chats.forEach(async (c) => {
+      try {
+        const [members, msgs] = await Promise.all([api.listMembers(token, c.id), api.getMessages(token, c.id, { limit: 1 })]);
+        const peer = c.type === "dm" ? members.find((m) => m.user_id !== user?.id) : undefined;
+        setInfo((all) => ({ ...all, [c.id]: { peerId: peer?.user_id, name: peer?.display_name || peer?.username || c.name || "Group", avatar: peer ? peer.avatar_url : c.avatar_url, last: msgs.at(-1)?.content } }));
+      } catch {}
+    });
   }, [token, chats, user?.id]);
 
-  async function refresh() {
-    if (!token) return;
-    setRefreshing(true);
-    setRefreshFailed(false);
-    try {
-      setChats(await api.listChats(token));
-      if (activeChatId) {
-        const msgs = await api.getMessages(token, activeChatId, { limit: 50 });
-        setMessages(activeChatId, msgs);
-      }
-    } catch {
-      setRefreshFailed(true);
-    } finally {
-      setRefreshing(false);
-    }
-  }
-
   const me = user?.display_name || user?.username || "?";
-  const row = (selected: boolean) => clsx("flex w-full items-center gap-3 rounded px-2 py-1.5 text-left font-medium",
-    selected ? "bg-dc-active text-white" : "text-dc-muted hover:bg-dc-hover hover:text-dc-text");
+  const rail = "flex h-11 w-11 items-center justify-center rounded-xl text-xl text-white/80 transition hover:scale-110 hover:bg-white/15";
 
   return (
-    <aside className={clsx("h-full w-full shrink-0 md:flex md:w-[312px]", activeChatId ? "hidden" : "flex")}>
-      <nav className="flex w-[72px] shrink-0 flex-col items-center gap-2 overflow-y-auto bg-dc-rail py-3">
-        <RailIcon label="Direct messages" active={!server} onClick={() => setActiveChat(null)}>rM</RailIcon>
-        <span className="h-0.5 w-8 shrink-0 rounded bg-dc-active" />
-        {chats.filter((c) => c.type === "group").map((c) => (
-          <RailIcon key={c.id} label={c.name || "Group"} active={c.id === activeChatId} onClick={() => setActiveChat(c.id)}>
-            {initials(c.name || "Group")}
-          </RailIcon>
-        ))}
-        <RailIcon label="Create a group" onClick={onNewGroup}><span className="text-2xl">+</span></RailIcon>
+    <aside className={clsx("h-full w-full shrink-0 border-r border-dc-active md:flex md:w-[400px]", activeChatId ? "hidden" : "flex")}>
+      <nav className="flex w-20 shrink-0 flex-col items-center gap-3 bg-dc-rail py-5">
+        <span className="mb-6 text-2xl font-bold text-white">rM</span>
+        <button onClick={() => setActiveChat(null)} aria-label="Chats" title="Chats" className={clsx(rail, "bg-white/15")}>💬</button>
+        <button onClick={onNewGroup} aria-label="New group" title="New group" className={rail}>👥</button>
+        <button onClick={() => setSettings(true)} aria-label="Edit profile" title="Edit profile" className={clsx(rail, "mt-auto")}>
+          <Avatar name={me} size={40} src={user?.avatar_url} />
+        </button>
+        <button onClick={logout} aria-label="Log out" title="Log out" className={rail}>⏻</button>
       </nav>
 
-      <div className="flex min-w-0 flex-1 flex-col bg-dc-side">
-        <header className="flex h-12 shrink-0 items-center border-b border-dc-rail px-4 font-semibold shadow-sm">
-          <span className="truncate">{server ? server.name || "Group" : "rMessage"}</span>
-          <button onClick={refresh} disabled={refreshing} title="Refresh chats" aria-label="Refresh chats"
-            className="ml-auto shrink-0 rounded p-1.5 text-dc-muted hover:bg-dc-hover hover:text-white">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
-              className={refreshing ? "animate-spin" : ""}>
-              <path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />
-            </svg>
-          </button>
+      <div className="flex min-w-0 flex-1 flex-col p-4">
+        <header className="mb-3 flex items-center justify-between">
+          <h1 className="text-2xl font-semibold">Chat</h1>
+          <button onClick={onNewDm} aria-label="New direct message" className="h-8 w-8 rounded-lg border border-dc-active text-lg transition hover:rotate-90">+</button>
         </header>
-        <div className="flex-1 space-y-0.5 overflow-y-auto p-2">
-          {refreshFailed && <p role="alert" className="px-2 text-sm text-red-400">Couldn&apos;t refresh. Check your connection and try again.</p>}
-          <div className="flex items-center justify-between px-2 pt-2 text-xs font-semibold text-dc-muted">
-            <span>{server ? "Text channels" : "Direct messages"}</span>
-            {!server && <button onClick={onNewDm} aria-label="New direct message" className="text-lg leading-none hover:text-white">+</button>}
-          </div>
-          {server ? (
-            <div className={row(true)}><span className="text-xl text-dc-muted">#</span>general</div>
-          ) : (
-            chats.filter((c) => c.type === "dm").map((c) => {
-              const peer = peers[c.id];
-              const name = peer?.name || "Direct message";
-              return (
-                <button key={c.id} onClick={() => setActiveChat(c.id)} className={row(c.id === activeChatId)}>
-                  <Avatar name={name} status={peer && presence[peer.id]?.status} />
-                  <span className="truncate">{name}</span>
-                </button>
-              );
-            })
-          )}
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search here…" aria-label="Search chats" className="mb-3 rounded-lg border border-dc-active px-3 py-2.5 text-sm" />
+        <div className="flex-1 overflow-y-auto">
+          {chats.length === 0 && <p className="text-sm text-dc-muted">No chats yet. Press + to start one.</p>}
+          {chats.map((c, i) => {
+            const x = info[c.id];
+            const name = x?.name || c.name || "Direct message";
+            if (!name.toLowerCase().includes(query.toLowerCase())) return null;
+            return (
+              <button key={c.id} onClick={() => setActiveChat(c.id)} style={{ animationDelay: `${i * 40}ms` }}
+                className={clsx("slide flex w-full items-center gap-3 rounded-xl p-3 text-left transition-colors", c.id === activeChatId ? "bg-dc-input" : "hover:bg-dc-hover")}>
+                <Avatar name={name} size={48} src={x?.avatar} status={x?.peerId ? presence[x.peerId]?.status : undefined} />
+                <span className="min-w-0">
+                  <span className="block truncate font-medium">{name}</span>
+                  <span className="block truncate text-sm text-dc-muted">{messages[c.id]?.at(-1)?.content ?? x?.last ?? "No messages yet"}</span>
+                </span>
+              </button>
+            );
+          })}
         </div>
-        <footer className="flex items-center gap-2 bg-dc-panel px-2 py-2">
-          <button onClick={() => setShowProfile(true)} title="View your profile and User ID"
-            className="flex min-w-0 flex-1 items-center gap-2 rounded p-1 text-left hover:bg-dc-hover">
-            <Avatar name={me} status="online" />
-            <span className="min-w-0 leading-tight">
-              <span className="block truncate text-sm font-semibold">{me}</span>
-              <span className="block truncate text-xs text-dc-muted">{user?.username}</span>
-            </span>
-          </button>
-          <button onClick={logout} className="rounded px-2 py-1 text-xs text-dc-muted hover:bg-dc-hover hover:text-white">Log out</button>
-        </footer>
       </div>
-      {showProfile && user && (
-        <ProfileModal profile={{ id: user.id, name: me, username: user.username }} onClose={() => setShowProfile(false)} />
-      )}
+      {settings && <SettingsModal onClose={() => setSettings(false)} />}
     </aside>
   );
 }

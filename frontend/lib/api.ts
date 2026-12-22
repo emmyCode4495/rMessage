@@ -51,6 +51,15 @@ export const api = {
       headers: authHeaders(token),
     }).then((r) => handle<User>(r)),
 
+  updateMe: (token: string, body: { display_name?: string; avatar_url?: string }) =>
+    fetch(`${API_URL}/api/auth/me`, { method: "PUT", headers: authHeaders(token), body: JSON.stringify(body) }).then((r) => handle<User>(r)),
+
+  upload: (token: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return fetch(`${API_URL}/api/files/upload`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form }).then((r) => handle<{ url: string }>(r));
+  },
+
   listChats: (token: string) =>
     fetch(`${API_URL}/api/chats`, {
       headers: authHeaders(token),

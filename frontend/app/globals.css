@@ -3,7 +3,7 @@
 @tailwind utilities;
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 html,
@@ -12,12 +12,12 @@ body {
 }
 
 body {
-  @apply bg-surface text-gray-100 antialiased;
+  @apply bg-white text-dc-text antialiased;
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: #2c3140 transparent;
+  scrollbar-color: #d4d4e0 transparent;
 }
 
 input,
@@ -27,5 +27,15 @@ button {
 }
 
 :focus-visible {
-  outline: 2px solid #00a8fc;
+  outline: 2px solid #4f479b;
 }
+
+@keyframes rise { from { opacity: 0; transform: translateY(8px) scale(.97) } }
+@keyframes slide { from { opacity: 0; transform: translateX(16px) } }
+@keyframes dot { 30% { transform: translateY(-4px) } }
+.rise { animation: rise .26s cubic-bezier(.2,.8,.2,1) backwards }
+.slide { animation: slide .3s cubic-bezier(.2,.8,.2,1) backwards }
+.dot { animation: dot 1s infinite }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important } }
+@keyframes shake { 25% { transform: translateX(-6px) } 75% { transform: translateX(6px) } }
+.shake { animation: shake .3s }

@@ -79,7 +79,7 @@ export default function ChatPage() {
   }
 
   return (
-    <div className="flex h-screen">
+    <div className="flex h-screen bg-white text-dc-text [color-scheme:light]">
       <Sidebar
         onNewGroup={() => {
           setError(null);
@@ -94,14 +94,14 @@ export default function ChatPage() {
 
       {modal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
-          <div className="w-full max-w-sm rounded-2xl border border-surface-200 bg-surface-50 p-6">
+          <div className="w-full max-w-sm rounded-2xl border border-dc-active bg-white p-6 text-dc-text rise">
             <h3 className="mb-4 text-lg font-semibold">
               {modal === "group" ? "Create group" : "Start DM"}
             </h3>
             {modal === "group" ? (
               <form onSubmit={createGroup} className="space-y-3">
                 <input
-                  className="w-full rounded-lg border border-surface-200 bg-surface px-3 py-2 text-sm"
+                  className="w-full rounded-lg border border-dc-active bg-dc-input px-3 py-2 text-sm"
                   placeholder="Group name"
                   value={groupName}
                   onChange={(e) => setGroupName(e.target.value)}
@@ -112,7 +112,7 @@ export default function ChatPage() {
                   <button
                     type="button"
                     onClick={() => setModal(null)}
-                    className="rounded-lg px-3 py-2 text-sm text-gray-400 hover:bg-surface-100"
+                    className="rounded-lg px-3 py-2 text-sm text-gray-400 hover:bg-dc-hover"
                   >
                     Cancel
                   </button>
@@ -127,7 +127,7 @@ export default function ChatPage() {
             ) : (
               <form onSubmit={createDm} className="space-y-3">
                 <input
-                  className="w-full rounded-lg border border-surface-200 bg-surface px-3 py-2 text-sm"
+                  className="w-full rounded-lg border border-dc-active bg-dc-input px-3 py-2 text-sm"
                   placeholder="User ID (UUID)"
                   value={dmUserId}
                   onChange={(e) => setDmUserId(e.target.value)}
@@ -141,7 +141,7 @@ export default function ChatPage() {
                   <button
                     type="button"
                     onClick={() => setModal(null)}
-                    className="rounded-lg px-3 py-2 text-sm text-gray-400 hover:bg-surface-100"
+                    className="rounded-lg px-3 py-2 text-sm text-gray-400 hover:bg-dc-hover"
                   >
                     Cancel
                   </button>
