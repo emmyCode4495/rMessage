@@ -19,6 +19,8 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/", get(list_chats))
         .route("/group", post(create_group))
+        .route("/discover", get(discover_groups))
+        .route("/{id}/join", post(join_group))
         .route("/dm", post(create_dm))
         .route("/{id}", get(get_chat))
         .route("/{id}", patch(update_group))
@@ -46,6 +48,34 @@ async fn create_group(
         .map_err(|e| AppError::Validation(e.to_string()))?;
     let chat = service::create_group(&state.db, user.id, req).await?;
     Ok(Json(chat))
+}
+
+async fn discover_groups(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> AppResult<Json<Vec<DiscoverableGroup>>> {
+    let groups = service::discover_groups(&state.db, user.id).await?;
+    Ok(Json(groups))
+}
+
+async fn join_group(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> AppResult<Json<serde_json::Value>> {
+    if service::join_group(&state.db, id, user.id).await? {
+        let event = ServerMessage::MemberUpdate {
+            chat_id: id,
+            user_id: user.id,
+            action: "added".into(),
+            role: Some("member".into()),
+        };
+        let mut redis = state.redis.clone();
+        let _ = redis_mod::publish_to_chat(&mut redis, id, &event).await;
+        let _ = redis_mod::publish_to_user(&mut redis, user.id, &event).await;
+    }
+
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 
 async fn create_dm(

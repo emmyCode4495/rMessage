@@ -261,6 +261,12 @@ async fn handle_client_message(
             }
         }
         ClientMessage::Typing { chat_id, is_typing } => {
+            if !matches!(
+                chat_service::is_member(&state.db, chat_id, user_id).await,
+                Ok(true)
+            ) {
+                return;
+            }
             let event = ServerMessage::Typing {
                 chat_id,
                 user_id,
@@ -277,6 +283,12 @@ async fn handle_client_message(
             chat_id,
             message_id,
         } => {
+            if !matches!(
+                chat_service::is_member(&state.db, chat_id, user_id).await,
+                Ok(true)
+            ) {
+                return;
+            }
             let _ = msg_service::mark_read(&state.db, chat_id, user_id, message_id).await;
 
             let event = ServerMessage::Receipt {

@@ -130,3 +130,28 @@ pub async fn update_profile(
 
     Ok(user.into())
 }
+
+/// Find users by username or display name (never by email).
+pub async fn search(pool: &PgPool, requester_id: Uuid, query: &str) -> AppResult<Vec<PublicUser>> {
+    let query = query.trim();
+    if query.chars().count() < 2 {
+        return Ok(Vec::new());
+    }
+
+    let users = sqlx::query_as::<_, User>(
+        r#"
+        SELECT * FROM users
+        WHERE id <> $1
+          AND (strpos(lower(username), lower($2)) > 0
+               OR strpos(lower(COALESCE(display_name, '')), lower($2)) > 0)
+        ORDER BY username
+        LIMIT 10
+        "#,
+    )
+    .bind(requester_id)
+    .bind(query)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(users.into_iter().map(Into::into).collect())
+}

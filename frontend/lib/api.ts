@@ -3,6 +3,7 @@ import type {
   Chat,
   ChatMember,
   ChatWithMembers,
+  DiscoverableGroup,
   Message,
   User,
 } from "./types";
@@ -79,6 +80,22 @@ export const api = {
       headers: authHeaders(token),
       body: JSON.stringify(body),
     }).then((r) => handle<Chat>(r)),
+
+  discoverGroups: (token: string) =>
+    fetch(`${API_URL}/api/chats/discover`, {
+      headers: authHeaders(token),
+    }).then((r) => handle<DiscoverableGroup[]>(r)),
+
+  joinGroup: (token: string, chatId: string) =>
+    fetch(`${API_URL}/api/chats/${chatId}/join`, {
+      method: "POST",
+      headers: authHeaders(token),
+    }).then((r) => handle<{ ok: boolean }>(r)),
+
+  searchUsers: (token: string, q: string) =>
+    fetch(`${API_URL}/api/users/search?q=${encodeURIComponent(q)}`, {
+      headers: authHeaders(token),
+    }).then((r) => handle<User[]>(r)),
 
   createDm: (token: string, userId: string) =>
     fetch(`${API_URL}/api/chats/dm`, {

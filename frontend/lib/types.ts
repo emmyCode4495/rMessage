@@ -24,6 +24,14 @@ export type Chat = {
   updated_at: string;
 };
 
+export type DiscoverableGroup = {
+  id: string;
+  name: string | null;
+  description: string | null;
+  avatar_url: string | null;
+  member_count: number;
+};
+
 export type ChatMember = {
   user_id: string;
   role: "owner" | "admin" | "member";

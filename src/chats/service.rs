@@ -108,6 +108,48 @@ pub async fn list_user_chats(pool: &PgPool, user_id: Uuid) -> AppResult<Vec<Chat
     Ok(chats)
 }
 
+pub async fn discover_groups(pool: &PgPool, user_id: Uuid) -> AppResult<Vec<DiscoverableGroup>> {
+    let groups = sqlx::query_as::<_, DiscoverableGroup>(
+        r#"
+        SELECT c.id, c.name, c.description, c.avatar_url, COUNT(m.user_id) AS member_count
+        FROM chats c
+        LEFT JOIN chat_members m ON m.chat_id = c.id
+        WHERE c.type = 'group'
+          AND NOT EXISTS (SELECT 1 FROM chat_members x WHERE x.chat_id = c.id AND x.user_id = $1)
+        GROUP BY c.id
+        ORDER BY c.created_at DESC
+        LIMIT 100
+        "#,
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(groups)
+}
+
+/// Join a group yourself. Returns false if already a member. DMs can never be joined.
+pub async fn join_group(pool: &PgPool, chat_id: Uuid, user_id: Uuid) -> AppResult<bool> {
+    let group: Option<(Uuid,)> =
+        sqlx::query_as("SELECT id FROM chats WHERE id = $1 AND type = 'group'")
+            .bind(chat_id)
+            .fetch_optional(pool)
+            .await?;
+    if group.is_none() {
+        return Err(AppError::NotFound("Group not found".into()));
+    }
+
+    let res = sqlx::query(
+        "INSERT INTO chat_members (chat_id, user_id, role) VALUES ($1, $2, 'member') ON CONFLICT DO NOTHING",
+    )
+    .bind(chat_id)
+    .bind(user_id)
+    .execute(pool)
+    .await?;
+
+    Ok(res.rows_affected() > 0)
+}
+
 pub async fn get_chat(pool: &PgPool, chat_id: Uuid, user_id: Uuid) -> AppResult<Chat> {
     let chat = sqlx::query_as::<_, Chat>(
         r#"

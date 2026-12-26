@@ -78,6 +78,9 @@ curl http://localhost:8080/health
 |--------|---------------------|--------------------------|
 | GET    | `/api/chats`        | List my chats            |
 | POST   | `/api/chats/group`  | Create group             |
+| GET    | `/api/chats/discover` | List groups you can join |
+| POST   | `/api/chats/{id}/join` | Join a group           |
+| GET    | `/api/users/search?q=` | Search users by name   |
 | POST   | `/api/chats/dm`     | Create / get DM          |
 | GET    | `/api/chats/:id`    | Get chat details         |
 

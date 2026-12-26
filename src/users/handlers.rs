@@ -18,6 +18,7 @@ pub fn router() -> Router<AppState> {
         .route("/login", post(login))
         .route("/me", get(me))
         .route("/me", put(update_me))
+        .route("/search", get(search_users))
         .route("/{id}", get(get_user))
 }
 
@@ -56,6 +57,20 @@ async fn update_me(
 ) -> AppResult<Json<PublicUser>> {
     let u = service::update_profile(&state.db, user.id, req).await?;
     Ok(Json(u))
+}
+
+#[derive(serde::Deserialize)]
+struct SearchQuery {
+    q: String,
+}
+
+async fn search_users(
+    State(state): State<AppState>,
+    user: AuthUser,
+    axum::extract::Query(params): axum::extract::Query<SearchQuery>,
+) -> AppResult<Json<Vec<PublicUser>>> {
+    let users = service::search(&state.db, user.id, &params.q).await?;
+    Ok(Json(users))
 }
 
 async fn get_user(

@@ -25,6 +25,16 @@ pub struct ChatMember {
     pub last_read_at: Option<DateTime<Utc>>,
 }
 
+/// Public preview of a group the requester has not joined.
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct DiscoverableGroup {
+    pub id: Uuid,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub avatar_url: Option<String>,
+    pub member_count: i64,
+}
+
 #[derive(Debug, Serialize)]
 pub struct ChatWithMembers {
     #[serde(flatten)]

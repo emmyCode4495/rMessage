@@ -2,6 +2,7 @@
 
 import type { ServerMessage } from "./types";
 import { useStore } from "./store";
+import { api } from "./api";
 
 const WS_URL = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8080/ws";
 
@@ -45,7 +46,8 @@ function handleMessage(raw: string) {
       // could update local read state
       break;
     case "member_update":
-      // refresh chat list / members when relevant
+      store.bumpMembers();
+      if (store.token) api.listChats(store.token).then(store.setChats).catch(console.error);
       break;
     case "error":
       console.warn("[ws] error", msg.code, msg.message);

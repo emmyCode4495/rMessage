@@ -9,7 +9,7 @@ import { SettingsModal } from "./SettingsModal";
 
 type Info = { peerId?: string; name: string; avatar?: string | null; last?: string | null };
 
-export function Sidebar({ onNewGroup, onNewDm }: { onNewGroup: () => void; onNewDm: () => void }) {
+export function Sidebar({ onNewGroup, onNewDm, onDiscover }: { onNewGroup: () => void; onNewDm: () => void; onDiscover: () => void }) {
   const { token, chats, activeChatId, setActiveChat, user, logout, presence, messages } = useStore();
   const [info, setInfo] = useState<Record<string, Info>>({});
   const [query, setQuery] = useState("");
@@ -35,6 +35,7 @@ export function Sidebar({ onNewGroup, onNewDm }: { onNewGroup: () => void; onNew
         <span className="mb-6 text-2xl font-bold text-white">rM</span>
         <button onClick={() => setActiveChat(null)} aria-label="Chats" title="Chats" className={clsx(rail, "bg-white/15")}>💬</button>
         <button onClick={onNewGroup} aria-label="New group" title="New group" className={rail}>👥</button>
+        <button onClick={onDiscover} aria-label="Discover groups" title="Discover groups" className={rail}>🔍</button>
         <button onClick={() => setSettings(true)} aria-label="Edit profile" title="Edit profile" className={clsx(rail, "mt-auto")}>
           <Avatar name={me} size={40} src={user?.avatar_url} />
         </button>

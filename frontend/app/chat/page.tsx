@@ -7,6 +7,7 @@ import { useStore } from "@/lib/store";
 import { connectWs, disconnectWs } from "@/lib/ws";
 import { Sidebar } from "@/components/chat/Sidebar";
 import { ChatView } from "@/components/chat/ChatView";
+import { DiscoverModal } from "@/components/chat/DiscoverModal";
 
 export default function ChatPage() {
   const router = useRouter();
@@ -15,6 +16,7 @@ export default function ChatPage() {
   const setActiveChat = useStore((s) => s.setActiveChat);
 
   const [modal, setModal] = useState<"group" | "dm" | null>(null);
+  const [discover, setDiscover] = useState(false);
   const [groupName, setGroupName] = useState("");
   const [dmUserId, setDmUserId] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -81,6 +83,7 @@ export default function ChatPage() {
   return (
     <div className="flex h-screen bg-white text-dc-text [color-scheme:light]">
       <Sidebar
+        onDiscover={() => setDiscover(true)}
         onNewGroup={() => {
           setError(null);
           setModal("group");
@@ -91,6 +94,7 @@ export default function ChatPage() {
         }}
       />
       <ChatView />
+      {discover && <DiscoverModal onClose={() => setDiscover(false)} />}
 
       {modal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">

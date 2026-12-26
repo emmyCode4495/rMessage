@@ -15,6 +15,8 @@ type AppState = {
   messages: Record<string, Message[]>;
   presence: PresenceMap;
   typing: Record<string, string[]>; // chatId -> userIds
+  membersVersion: number; // bumped when any membership changes
+  bumpMembers: () => void;
   setAuth: (token: string, refresh: string, user: User) => void;
   logout: () => void;
   setChats: (chats: Chat[]) => void;
@@ -37,6 +39,8 @@ export const useStore = create<AppState>()(
       messages: {},
       presence: {},
       typing: {},
+      membersVersion: 0,
+      bumpMembers: () => set((s) => ({ membersVersion: s.membersVersion + 1 })),
 
       setAuth: (token, refreshToken, user) =>
         set({ token, refreshToken, user }),
